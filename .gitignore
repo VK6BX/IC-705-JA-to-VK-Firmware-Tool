@@ -1,0 +1,8 @@
+﻿# Exclude proprietary Icom firmware binaries, user ZIP archives, and staged SD outputs
+*.dat
+*.zip
+*.bin
+SD_STAGED/
+TEST_SD/
+__pycache__/
+*.pyc
