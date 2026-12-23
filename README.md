@@ -61,9 +61,17 @@ This creates two staged folders inside `SD_STAGED/`:
 * **Upstream Firmware Tools:** `tools/decode_705_main.py`, `tools/firmware_scan.py`, and `tools/splice_repack.py` originate from the open-source [BI1BIF IC-705 Firmware](https://github.com) / SQ6EMM reverse-engineering toolchain (MIT License).
 * **Regulatory Notice:** Amateur radio operators are responsible for ensuring all transmissions comply with their local licensing authority (e.g., Australian ACMA Amateur Licence conditions).
 
-### 3. Non-Invasive RF Sniffer Proof (`LMX2571` `RFoutRx` vs. `RFoutTx` SPI Lock)
-To confirm whether `IC901` (`STM32L051R8H6` Sub-CPU) was merely muting downstream PA switch lines (`VTXS` / `UTXS`) or keeping the `LMX2571` synthesizer (`IC201`) locked in Receive mode above `146.000 MHz`, we monitored the `LMX2571` local oscillator with a sensitive receiver placed near the IC-705:
+### 3. Spectrum Analyzer & RF Sniffer Findings (`38.85 MHz` `TXIFS`, `LMX2571` LO & `IC352`)
+Using a spectrum analyzer with a pickup loop mounted to the side of the IC-705 on the clean `patch_bi1bif_j140_to_vk.py` build, we verified the exact signal state when keying PTT above `146.000 MHz` (`146.500 MHz`):
 
-* **Receive Mode (`145.x MHz` & `146.x MHz`):** On VHF receive, `LMX2571` (`RFoutRx`, pin 16) uses coarse 1 MHz high-side injection steps (`f_coarse + 38.85 MHz` first IF), producing an easily detectable LO carrier at **`184.35 MHz`** across the `145.0–145.999 MHz` range and **`185.35 MHz`** across the `146.0–146.999 MHz` range.
-* **Valid Transmit (`145.500 MHz`):** Keying PTT immediately shuts off the **`184.35 MHz`** RX LO as `IC901` commands `LMX2571` over SPI to switch from `RFoutRx` (pin 16) to `RFoutTx` (pin 17).
-* **Inhibited Transmit (`146.500 MHz`):** Keying PTT leaves the **`185.35 MHz`** RX LO running continuously while `RFoutTx` (`146.500 MHz`) never turns on—confirming `IC901` blocks the SPI transmit-switch command to `LMX2571` above `146.000 MHz` (so a hardware `VTXS`/`UTXS` gate override cannot enable TX without reprogramming or replacing `IC901`).
+* **Baseband IF (`38.850 MHz` `TXIFS`) — PRESENT:** Keying PTT at `146.500 MHz` produces a full-level `38.850 MHz` modulated IF carrier on the spectrum analyzer (matching `145.500 MHz` TX; front-panel RF Power scaling acts downstream via ALC/PA gain rather than attenuating `TXIFS`), and the LCD TX spectrum scope displays normal baseband modulation.
+* **Coarse 1 MHz Local Oscillator (`LMX2571` Pin 16 `RFoutRx`) — PRESENT:** `LMX2571` (`IC201`, pin 17 `RFoutTx` is NC on `RF UNIT 2/3`) generates a fixed high-side LO at the center of each 1 MHz block (`f_block_center + 38.85 MHz`) continuously in both RX and TX (`184.350 MHz` for `145.0–145.999 MHz`; `185.350 MHz` for `146.0–146.999 MHz`).
+* **PA Idling Bias (`TXS`) — ACTIVE:** Main PA bias control `TXS` asserts (`+3.3 V`), increasing drain current `Id` from `0.0 A` to `~0.3 A`.
+* **Upconverted Output (`146.500 MHz` out of `IC352`) — ABSENT:** Zero signal appears at `146.500 MHz` out of bidirectional mixer `IC352` (`ADE-2+`), proving `IC901` (`STM32L051R8H6` Sub-CPU) withholds one or more TX switch/bias lines (`TXIFS` on `IC351`, `VUTXFS`/`VTXFS`/`UTXFS`, or `VTXS`/`UTXS`) when `freq > 146.000 MHz` or `> 440.000 MHz`.
+
+### 4. Next Bench Diagnostic & Hardware Override Roadmap
+1. **Logic Analyzer Capture of `MC74HC4094` Shift Registers (`MAIN UNIT` Top View, `H115–H130, V12–V18`):**
+   * Tap **`EP62` (`MCK`)**, **`EP60` (`MDAT`)**, **`EP59` (`RFSTB` — 40-bit `RF UNIT` chain `IC152–IC156`)**, and **`EP64` (`PASTB` — 24-bit `PA-A UNIT` chain `IC601–IC603`)** on the `MAIN UNIT` top side (exposed immediately under the first 6-screw shield plate).
+   * Compare the 5-byte (`40-bit`) `RFSTB` burst and 3-byte (`24-bit`) `PASTB` burst captured on **`145.500 MHz` TX** vs. **`146.500 MHz` TX** (plus `VTXS` at `EP56` / `UTXS` at `EP54`) to identify every bit `IC901` leaves in Receive state.
+2. **Hardware Switch Override or `IC901` Bootloader Extraction:**
+   * Because both `38.850 MHz` `TXIFS` and the `185.350+ MHz` `LMX2571` LO are already running, a hardware override asserting the missing `MC74HC4094` TX bits / `VTXS`/`UTXS` when `TXS == 1` on VHF/UHF (or extracting/transplanting `IC901` `STM32L051R8H6`) will route `TXIFS` through `IC352` to the PA.
