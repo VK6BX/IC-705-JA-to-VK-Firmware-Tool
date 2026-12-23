@@ -60,3 +60,10 @@ This creates two staged folders inside `SD_STAGED/`:
 ## Acknowledgements & Licence
 * **Upstream Firmware Tools:** `tools/decode_705_main.py`, `tools/firmware_scan.py`, and `tools/splice_repack.py` originate from the open-source [BI1BIF IC-705 Firmware](https://github.com) / SQ6EMM reverse-engineering toolchain (MIT License).
 * **Regulatory Notice:** Amateur radio operators are responsible for ensuring all transmissions comply with their local licensing authority (e.g., Australian ACMA Amateur Licence conditions).
+
+### 3. Non-Invasive RF Sniffer Proof (`LMX2571` `RFoutRx` vs. `RFoutTx` SPI Lock)
+To confirm whether `IC901` (`STM32L051R8H6` Sub-CPU) was merely muting downstream PA switch lines (`VTXS` / `UTXS`) or keeping the `LMX2571` synthesizer (`IC201`) locked in Receive mode above `146.000 MHz`, we monitored the `LMX2571` local oscillator with a sensitive receiver placed near the IC-705:
+
+* **Receive Mode (`145.x MHz` & `146.x MHz`):** On VHF receive, `LMX2571` (`RFoutRx`, pin 16) uses coarse 1 MHz high-side injection steps (`f_coarse + 38.85 MHz` first IF), producing an easily detectable LO carrier at **`184.35 MHz`** across the `145.0–145.999 MHz` range and **`185.35 MHz`** across the `146.0–146.999 MHz` range.
+* **Valid Transmit (`145.500 MHz`):** Keying PTT immediately shuts off the **`184.35 MHz`** RX LO as `IC901` commands `LMX2571` over SPI to switch from `RFoutRx` (pin 16) to `RFoutTx` (pin 17).
+* **Inhibited Transmit (`146.500 MHz`):** Keying PTT leaves the **`185.35 MHz`** RX LO running continuously while `RFoutTx` (`146.500 MHz`) never turns on—confirming `IC901` blocks the SPI transmit-switch command to `LMX2571` above `146.000 MHz` (so a hardware `VTXS`/`UTXS` gate override cannot enable TX without reprogramming or replacing `IC901`).
