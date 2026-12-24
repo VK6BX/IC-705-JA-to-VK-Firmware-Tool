@@ -85,3 +85,28 @@
   * `705E140.dat`, `705J140.dat`, `tools\*.py`, `SD_EXPORT_CONVERT\IC-705\705J140_EXPORT.dat`.
 * **`C:\open705\`** (`sq6emm/open705` open-source reference):
   * `docs\REGIONS.md`, `docs\SUB_BOOTLOADER.md`, `docs\HW_INVENTORY.md`, `sub\subfw\hw.h`, `sub\subfw\board.c`, `tools\dat_aux.py`.
+
+---
+
+## 5. Phase 2: Optional Native `-E00` (`JEBA88IP1BQAY3AV`) Main-CPU Key Conversion
+
+### Why a Second Step Is Needed for Unmodified `705E...dat` Files
+* The 64 KB hardware boot stage (`0x000000..0x00FFFF` in `IC704` QSPI flash) is **byte-identical** between `705E141.dat` and `705J141.dat`.
+* However, Icom's SD Card updater (`FUN_2006c7c8`) checks the incoming `.dat` file's 16-byte model key (`+0x40` of the LZSS-decoded Main image) against the **currently running firmware's key at RAM `0x20005040`**.
+* Because Phase 1 (`705J140_EXPORT.dat`) keeps `Q70RBTXTFUZ0LTF2` (`-J00`) at `+0x40` so the Japanese radio's updater accepts it, `0x20005040` stays `Q70RBTXTFUZ0LTF2`—meaning Icom's built-in updater will refuse raw `705E141.dat` (`JEBA88IP1BQAY3AV`) unless `--rekey-only` is used **or** `IC704` is overwritten once with an `-E00` image.
+
+### Sequence to Permanently Flip the Main CPU Key to `-E00` (`JEBA88IP1BQAY3AV`)
+*(Only run this AFTER Phase 1 has already converted `IC901` Sub-CPU to `1.20-E00` and diode matrix `D921-D944` is configured for US+MARS):*
+
+1. **Install J-Keyed `open705` Bootloader (`OPEN705_<ver>_JA.dat`) via Icom SD Update:**
+   * Because the radio's running key (`0x20005040`) is still `Q70RBTXTFUZ0LTF2` (`-J00`), Icom's SD updater accepts `OPEN705_<ver>_JA.dat` and writes the `open705` bootloader into `IC704` (`0x000000..0x0EFFFF`).
+   * *(Note: Do not supply `NO_BACKUP.TXT`—let `open705` stop safely before touching `IC901` since `IC901` already runs `1.20-E00`.)*
+2. **Swap to E-Keyed `open705` Bootloader via `recovery.dat`:**
+   * Copy the E-keyed `open705` bootloader/update image (`OPEN705_<ver>_UPD.dat`) to the SD card root as `recovery.dat` and select **Bootloader Menu Item 2** (`fwm.c` checks CRC/SHA-256 only—**no model key and no region check**).
+   * After reboot, the bootloader's compiled-in `icom_id` is now **`JEBA88IP1BQAY3AV` (`-E00`)**.
+3. **Run `Restore ICOM` with Unmodified `705E140.dat` or `705E141.dat`:**
+   * Place a 100% unmodified official **`705E141.dat`** (or `705E140.dat`) on the SD card root as **`recovery.dat`** and select **Bootloader Menu Item 3 ("Restore ICOM")**.
+   * `icom.c` verifies `JEBA88IP1BQAY3AV` matches the E-keyed bootloader and writes the unmodified Export image directly into `IC704` (`0x000000..0x9BFFFF`), completely removing `open705`.
+4. **Result:**
+   * Both `IC701` (Main CPU, with `JEBA88IP1BQAY3AV` at `0x20005040`) and `IC901` (Sub-CPU `1.20-E00`) are now **100% genuine Export IC-705**.
+   * The radio accepts unmodified `705E141.dat`, future Icom `E` updates, and BI1BIF `E140` releases directly via **MENU -> SET -> SD Card -> Firmware Update** with zero patching.
