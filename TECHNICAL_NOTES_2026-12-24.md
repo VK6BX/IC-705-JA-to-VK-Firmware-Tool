@@ -110,3 +110,19 @@
 4. **Result:**
    * Both `IC701` (Main CPU, with `JEBA88IP1BQAY3AV` at `0x20005040`) and `IC901` (Sub-CPU `1.20-E00`) are now **100% genuine Export IC-705**.
    * The radio accepts unmodified `705E141.dat`, future Icom `E` updates, and BI1BIF `E140` releases directly via **MENU -> SET -> SD Card -> Firmware Update** with zero patching.
+
+---
+
+## 6. Sub-CPU (`IC901`) vs. Hardware Gate (`SN74LVC2G08`) Timing & Power-Rail Notes
+
+### 1. Simultaneous Assertion (`TXS` and `VTXS`/`UTXS`)
+* **Sub-CPU Behavior (`sub/subfw/diag.c` & `docs/TX_OWN.md`):**
+  * `IC901` (`STM32L051`) updates `PC6` (`TXS`), `PC7` (`VTXS`), and `PC8` (`UTXS`) atomically via `GPIOC->BSRR`—there is **no staggered firmware delay** between `TXS` and `VTXS`/`UTXS`.
+  * During key-up, the Main CPU (`IC701`) latches all shift registers (`PASTB`, `RFSTB`) and DACs (`DMSTB`, `DPSTB`) **first**, and asserts `SCTXS` (`P4_9`) **last**. `IC901` only asserts `TXS`/`VTXS`/`UTXS` after `SCTXS` rises.
+* **Shift-Register Glitch Immunity (`IC601`, `MC74HC4094`):**
+  * `IC601` uses an internal storage latch updated on the rising edge of `PASTB` (pin 1 `STR`), so `VUF2S` (pin 5) and `VUF3S` (pin 6) do **not** ripple while serial bits are shifting in on `MDAT`/`MCK`.
+  * Because `SN74LVC2G08` ANDs `VUF2S`/`VUF3S` with `TXS` (which stays `0 V` during all RX band changes and tuning), band switching in RX produces **zero glitch** on `VTXS` or `UTXS`.
+
+### 2. Power-Rail Sequencing & Pulldown Requirement (`3R3V` vs. `H3R3V`)
+* **Rail Alignment:** `IC901` runs on the always-on `H3R3V` rail, whereas `IC601` (`MC74HC4094`) runs on the switched `3R3V` (`PWRS`) rail. Powering the `SN74LVC2G08` from **`3R3V`** keeps it synchronized with `IC601` and uses `SN74LVC`'s `Ioff` partial-power-down isolation when `3R3V` is off.
+* **Downstream `100 kΩ` Pulldowns Required:** If `EP56` (`VTXS`) and `EP54` (`UTXS`) are lifted on `MAIN UNIT`, `IC901`'s internal pulldowns remain on the isolated `IC901` side. Add a **`100 kΩ` pulldown resistor to `GND`** on both `SN74LVC2G08` outputs (`Y1 -> VTXS` and `Y2 -> UTXS`) so the gates never float during power-on/off transitions.
