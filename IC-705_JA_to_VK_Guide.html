@@ -1,0 +1,75 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Icom IC-705 (JA to VK) Conversion &amp; BI1BIF Firmware Guide</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; max-width: 880px; margin: 28px auto; color: #1f2937; line-height: 1.55; padding: 0 16px; }
+  h1 { border-bottom: 2px solid #2563eb; padding-bottom: 8px; color: #1e3a8a; }
+  h2 { color: #1d4ed8; margin-top: 28px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+  th, td { border: 1px solid #cbd5e1; padding: 10px; text-align: left; }
+  th { background: #f1f5f9; }
+  pre, code { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
+  pre { padding: 12px; overflow-x: auto; }
+  code { padding: 2px 5px; }
+  .warn { background: #fefce8; border-left: 4px solid #ca8a04; padding: 12px 16px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<h1>Icom IC-705 (JA &rarr; VK) Conversion &amp; BI1BIF Firmware Workflow</h1>
+<p>This guide documents the complete hardware and software workflow for converting a Japanese-market (<code>JA</code>) Icom IC-705 for Australian (<code>VK</code>) 2M (144&ndash;148 MHz), 70cm (430&ndash;450 MHz), 6M (50&ndash;54 MHz), and HF operation while running future BI1BIF firmware releases (FT8/FT4, APRS, SSTV, FreeDV, CW).</p>
+
+<h2>1. Why We Patch BI1BIF's J140 Build (Not E140)</h2>
+<ul>
+  <li><strong>Japanese Bootloader Flash Limit (3,681,088 bytes):</strong> On Japanese IC-705 units, the 64 KB factory bootloader enforces both the <code>4.52-J00</code> header string and a Main CPU flash partition ceiling of <strong>3,681,088 bytes</strong> (<code>0x20005000&ndash;0x20387C80</code>), reserving upper sectors for Japanese font data. BI1BIF's <code>E140</code> build is 3,711,712 bytes and triggers <em>Illegal Data</em> on a Japanese bootloader.</li>
+  <li><strong>Sub-CPU (IC801) Diode Matrix:</strong> The <code>D921&ndash;D944</code> diode matrix (<code>IMX0, IMX1, IMX2</code>) connects directly to the Renesas RX631 Sub-CPU (<code>IC801</code>). On Japanese units, missing <code>D924</code> leaves <code>IC801</code> in JA PA-inhibit mode, cutting RF output power above 146 MHz and 440 MHz even when the Main CPU turns the TX indicator red.</li>
+</ul>
+
+<h2>2. Hardware Step: Diode Matrix Modification (JA &rarr; US Wideband)</h2>
+<p>Open the radio's Main/Logic unit and update the <code>D921&ndash;D944</code> diode bank (you can move one desoldered <code>1SS400</code> diode from <code>D921</code> directly onto the empty <code>D924</code> footprint with its cathode stripe facing downward toward <code>IMX0</code>, matching <code>D928</code>):</p>
+<table>
+  <tr><th>Row (Sense Line)</th><th>Factory JA Layout</th><th>US Wideband / VK Layout</th><th>Action Required</th></tr>
+  <tr><td>Top Row (<code>IMX2</code>)</td><td><code>D938, D939, D940</code> populated</td><td><code>D938, D939, D940</code> populated</td><td>No change</td></tr>
+  <tr><td>Middle Row (<code>IMX1</code>)</td><td><code>D930, D932&ndash;D936</code> populated</td><td><code>D930, D932, D933, D934, D936</code> (<code>D935</code> open)</td><td>Remove <code>D935</code></td></tr>
+  <tr><td>Bottom Row (<code>IMX0</code>)</td><td><code>D921, D922, D923, D928</code> populated (<code>D924</code> empty)</td><td><code>D924, D928</code> populated (<code>D921&ndash;D923</code> open)</td><td>Remove <code>D921, D922, D923</code>; <strong>install <code>D924</code></strong> (cathode down)</td></tr>
+</table>
+
+<h2>3. Clean Builder Folder Structure (<code>C:\IC-705-VK-Builder</code>)</h2>
+<pre>C:\IC-705-VK-Builder\
+  patch_bi1bif_j140_to_vk.py
+  IC-705_JA_to_VK_Guide.html
+  705J140.dat                  (Unmodified stock Japan v1.40 firmware)
+  tools\
+    __init__.py
+    decode_705_main.py
+    firmware_scan.py
+    splice_repack.py</pre>
+
+<h2>4. Step-by-Step Software Build &amp; Flashing Workflow</h2>
+<ol>
+  <li><strong>Download BI1BIF J140 Release:</strong> Go to <code>https://github.io</code>, upload your stock <strong><code>705J140.dat</code></strong> (Japanese version &middot; <code>J140</code>), and download the installation ZIP.</li>
+  <li><strong>Run the VK Patcher:</strong> Open PowerShell in <code>C:\IC-705-VK-Builder</code> and run:<pre>py patch_bi1bif_j140_to_vk.py C:\Downloads\IC-705-J140-v1.10.0-Install.zip .\705J140.dat .\SD_STAGED</pre>This generates two staged folders inside <code>SD_STAGED\</code>:
+    <ul>
+      <li><code>SD_STAGED\STEP1_STOCK_705J140\IC-705\705J140.dat</code></li>
+      <li><code>SD_STAGED\STEP2_BI1BIF_VK\IC-705\705J140_BI1BIF_VK.dat</code> (along with <code>.BIN</code>, <code>APP</code>, and <code>LANG</code> folders)</li>
+    </ul>
+  </li>
+  <li><strong>Step 1 Flash (Preserve Stock in AB17 Dual-Boot Slot):</strong>
+    <ul>
+      <li>Copy <code>STEP1_STOCK_705J140\IC-705\705J140.dat</code> onto your microSD card inside <code>IC-705\</code> (ensure no other <code>.dat</code> file is in that folder).</li>
+      <li>On the IC-705, run <strong>MENU &rarr; SET &rarr; SD Card &rarr; Firmware Update</strong>. This writes stock 1.40 into the alternate flash slot so BI1BIF's <code>AB17</code> dual-boot fallback always has clean stock firmware.</li>
+    </ul>
+  </li>
+  <li><strong>Step 2 Flash (Install Patched BI1BIF VK Build):</strong>
+    <ul>
+      <li>Delete <code>705J140.dat</code> from your microSD card's <code>IC-705\</code> folder, then copy the entire contents of <code>STEP2_BI1BIF_VK\IC-705\</code> (<code>705J140_BI1BIF_VK.dat</code> plus <code>.BIN</code>, <code>APP</code>, and <code>LANG</code> folders) into <code>IC-705\</code>.</li>
+      <li>Run <strong>MENU &rarr; SET &rarr; SD Card &rarr; Firmware Update</strong> on the radio.</li>
+    </ul>
+  </li>
+  <li><strong>Initialize Region 1 Step Sizes &amp; Repeater Offsets:</strong> After rebooting, perform a <strong>Partial Reset</strong> (<strong>MENU &rarr; SET &rarr; Others &rarr; Reset &rarr; Partial Reset</strong>) so the 2m tuning step switches from 20 kHz to 25 kHz and auto-repeater offsets activate.</li>
+</ol>
+
+<div class="warn"><strong>Australian ACMA Licence Reminder (VK):</strong> The unlocked radio covers 144&ndash;148 MHz (2m) and 420&ndash;450 MHz (70cm). Always keep transmissions within Australian ACMA amateur allocations (<strong>144&ndash;148 MHz</strong> and <strong>430&ndash;450 MHz</strong>).</div>
+</body>
+</html>

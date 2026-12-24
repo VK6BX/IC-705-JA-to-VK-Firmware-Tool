@@ -1,0 +1,73 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Icom IC-705 (JA to VK) Complete Reverse-Engineering &amp; Modification Record</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; max-width: 920px; margin: 28px auto; color: #1f2937; line-height: 1.55; padding: 0 18px; }
+  h1 { border-bottom: 2px solid #2563eb; padding-bottom: 8px; color: #1e3a8a; }
+  h2 { color: #1d4ed8; margin-top: 28px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+  th, td { border: 1px solid #cbd5e1; padding: 9px 10px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; }
+  pre, code { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
+  pre { padding: 12px; overflow-x: auto; }
+  code { padding: 2px 5px; }
+  .box { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<h1>Icom IC-705 (JA &rarr; VK) Technical Reverse-Engineering &amp; Modification Record</h1>
+<p><strong>Date:</strong> December 2026 &nbsp;|&nbsp; <strong>Target Hardware:</strong> Icom IC-705 Japanese Domestic (<code>JA</code>) &rarr; Australian (<code>VK</code>) / US Wideband</p>
+
+<div class="box">
+  <strong>Executive Summary:</strong> Unlocking a Japanese IC-705 for full Australian/US VHF (144&ndash;148 MHz) and UHF (430&ndash;450 MHz) RF output while running BI1BIF custom firmware (FT8/FT4, APRS, SSTV, FreeDV, CW) requires solving two independent layers:
+  <ol>
+    <li><strong>Main CPU Firmware Layer (<code>R7S721001VCBG</code>, Base <code>0x20005000</code>):</strong> Patching BI1BIF's <code>J140</code> build to select Region 1 tables, expand the secondary 146/440 MHz band-edge clamp to 148/450 MHz, and redirect the universal TX check (<code>0x2002E858</code>) to the unlocked RAM TX table (<code>0x203DAC4C</code>).</li>
+    <li><strong>Sub-CPU Hardware Matrix Layer (<code>IC901</code>, <code>STM32L051R8H6</code>):</strong> Removing <code>D921, D922, D923, D935</code> and installing <strong><code>D924</code></strong> (<code>L1SS400</code>, cathode down) on <code>MAIN UNIT</code> bottom view (<code>H75&ndash;H85, V55</code>) so <code>IC901</code> unmutes VHF/UHF PA bias above 146.000 MHz and 440.000 MHz.</li>
+  </ol>
+</div>
+
+<h2>1. Firmware Container &amp; Bootloader Architecture</h2>
+<table>
+  <tr><th>Section</th><th>File Offset (<code>705J140.dat</code>)</th><th>Size (Bytes)</th><th>Role &amp; Findings</th></tr>
+  <tr><td>Header</td><td><code>0x000000 .. 0x000063</code></td><td>100</td><td>Contains target ID string <code>4.52-J001.00-000</code> verified by the 64 KB factory bootloader.</td></tr>
+  <tr><td>Group A (Bootstrap)</td><td><code>0x000064 .. 0x010063</code></td><td>65,536</td><td>Factory bootloader (<code>0x20000000..0x2000FFFF</code>). Never overwritten during SD-card updates; flashes application starting at <code>0x20005000</code>.</td></tr>
+  <tr><td>Group A (Main CPU)</td><td><code>0x010064 .. 0x9C0063</code></td><td>10,158,080 (padded)</td><td>Rolling XOR-chained + Okumura LZSS compressed ARM binary (<code>v1.8.1</code> = 3,681,088 B; <code>v1.10.0</code> = 3,708,736 B).</td></tr>
+  <tr><td>Group B</td><td><code>0x9C0074</code></td><td>0 (<code>J140</code>) / 19,934 (<code>E140</code>)</td><td>Empty placeholder on <code>J140</code>; populated on <code>E140</code>.</td></tr>
+  <tr><td>Group C (Sub-CPU)</td><td><code>0x9C0084 .. 0xB22969</code></td><td>1,452,294</td><td>Sub-CPU (<code>IC901</code>) firmware. <strong>100% byte-identical</strong> between <code>705J140.dat</code> and <code>705E140.dat</code> (SHA-256: <code>d82fec3ece3bb097...</code>).</td></tr>
+  <tr><td>Group D (DSP)</td><td><code>0xB2297A .. 0xBB0E7B</code></td><td>583,010</td><td>IF/DV DSP firmware. <strong>100% byte-identical</strong> between <code>705J140.dat</code> and <code>705E140.dat</code> (SHA-256: <code>e59a6a6ba2f91e4d...</code>).</td></tr>
+</table>
+
+<h2>2. Main CPU (ARM) Binary Patches Applied by <code>patch_bi1bif_j140_to_vk.py</code></h2>
+<table>
+  <tr><th>Virtual Address</th><th>File Offset (<code>- 0x20005000</code>)</th><th>Original Value</th><th>Patched Value</th><th>Purpose</th></tr>
+  <tr><td><code>0x200984A0</code></td><td><code>0x000934A0</code></td><td><code>mov r0, #0; bx lr</code></td><td>44-byte <code>C1_H0</code> stub</td><td>Forces primary region selector to Region 1 (US/VK 25 kHz VHF steps &amp; repeater offsets).</td></tr>
+  <tr><td><code>tx0_addr</code> (<code>u32[0x20300844]</code>)</td><td><code>0x203007AC</code> (<code>v1.8.1</code>)<br><code>0x20300EEC</code> (<code>v1.10.0</code>)</td><td>Empty / JP TX table</td><td>116-byte <code>R1_TX</code> table</td><td>Populates full Region 1 TX bands (<code>144&ndash;148 MHz</code>, <code>420&ndash;450 MHz</code>, <code>50&ndash;54 MHz</code>, HF).</td></tr>
+  <tr><td><code>0x20300848</code></td><td><code>0x002FB848</code></td><td><code>0x20300EE8</code> / <code>0x20300F48</code></td><td><code>tx0_addr</code></td><td>Points Region 1 TX table pointer to the active <code>R1_TX</code> table.</td></tr>
+  <tr><td><code>0x20099214</code> &amp; <code>0x20098CCC</code></td><td><code>0x00094214</code> &amp; <code>0x00093CCC</code></td><td><code>0x203007AC</code> &amp; <code>ldr r1,[pc,#1344]</code></td><td><code>tx0_addr</code> &amp; <code>mov r1, #0</code></td><td>Routes reset/boot TX table copy to the unlocked RAM TX list (<code>0x203DAC4C</code>).</td></tr>
+  <tr><td><code>0x2030079C</code></td><td><code>0x002FB79C</code></td><td><code>146000000</code> (<code>0x08B3D700</code>)</td><td><code>148000000</code> (<code>0x08D25B80</code>)</td><td>Expands secondary hardware band-edge table 2m top from 146 MHz to 148 MHz.</td></tr>
+  <tr><td><code>0x203007A4</code></td><td><code>0x002FB7A4</code></td><td><code>440000000</code> (<code>0x1A39DE00</code>)</td><td><code>450000000</code> (<code>0x1AD27480</code>)</td><td>Expands secondary hardware band-edge table 70cm top from 440 MHz to 450 MHz.</td></tr>
+  <tr><td><code>0x2002E85C</code></td><td><code>0x0002985C</code></td><td><code>0x0A000001</code> (<code>beq 0x2002e868</code>)</td><td><code>0xEA000001</code> (<code>b 0x2002e868</code>)</td><td>Redirects universal TX frequency check (<code>0x2002E858</code>) to always validate against unlocked RAM list <code>0x203DAC4C</code> instead of stale EEPROM list <code>0x203E85FF</code>.</td></tr>
+</table>
+
+<h2>3. Hardware Diode Matrix (<code>MAIN UNIT</code> Bottom View, <code>H75&ndash;H85, V55</code>)</h2>
+<p>Wired directly to Sub-CPU <code>IC901</code> (<code>STM32L051R8H6</code>) scan lines <code>IMS0&ndash;IMS7</code> and sense lines <code>IMR0&ndash;IMR2</code> (Service Manual <code>MAIN UNIT 7/8</code>, page 11-9b):</p>
+<table>
+  <tr><th>Row (Sense Line)</th><th>Factory JA Population</th><th>Target US / VK Wideband Population</th><th>Bench Modification</th></tr>
+  <tr><td>Top Row (<code>IMR2</code>)</td><td><code>D938, D939, D940</code> populated (<code>D937, D944</code> empty)</td><td><code>D938, D939, D940</code> populated</td><td>No change</td></tr>
+  <tr><td>Middle Row (<code>IMR1</code>)</td><td><code>D930, D932, D933, D934, D935, D936</code> populated (<code>D931</code> empty)</td><td><code>D930, D932, D933, D934, D936</code> populated (<code>D935</code> empty)</td><td>Remove <code>D935</code></td></tr>
+  <tr><td>Bottom Row (<code>IMR0</code>)</td><td><code>D921, D922, D923, D928</code> populated (<code>D924, D925</code> empty)</td><td><code>D924, D928</code> populated (<code>D921&ndash;D923, D925</code> empty)</td><td>Remove <code>D921, D922, D923</code>; <strong>install <code>D924</code></strong> (<code>L1SS400</code>, cathode stripe down toward <code>IMR0</code>, matching <code>D928</code>)</td></tr>
+</table>
+
+<h2>4. Repeatable Workflow for Incoming Japanese IC-705 Radios</h2>
+<ol>
+  <li><strong>Hardware:</strong> On <code>MAIN UNIT</code> bottom view (<code>H75&ndash;H85, V55</code>), move one <code>1SS400</code> diode from <code>D921</code> onto <code>D924</code> (cathode down) and remove <code>D922, D923, D935</code>.</li>
+  <li><strong>Convert BI1BIF J140 Online:</strong> Upload stock <code>705J140.dat</code> (Japanese version) to <code>https://github.io</code> and download the installation ZIP.</li>
+  <li><strong>Run VK Patcher:</strong> Inside <code>C:\IC-705-VK-Builder</code>, run:<pre>py patch_bi1bif_j140_to_vk.py IC-705-J140-v1.10.0-Install.zip .\705J140.dat .\SD_STAGED</pre></li>
+  <li><strong>Flash Step 1 (Stock AB17 Fallback Slot):</strong> Copy <code>SD_STAGED\STEP1_STOCK_705J140\IC-705\705J140.dat</code> to your microSD card (<code>IC-705\</code>) and run <strong>MENU &rarr; SET &rarr; SD Card &rarr; Firmware Update</strong>.</li>
+  <li><strong>Flash Step 2 (BI1BIF VK Firmware):</strong> Replace <code>705J140.dat</code> on the microSD card with the full contents of <code>SD_STAGED\STEP2_BI1BIF_VK\IC-705\</code> (<code>705J140_BI1BIF_VK.dat</code> + <code>.BIN</code>, <code>APP</code>, <code>LANG</code>) and run <strong>Firmware Update</strong>.</li>
+  <li><strong>Partial Reset:</strong> Run <strong>MENU &rarr; SET &rarr; Others &rarr; Reset &rarr; Partial Reset</strong> to activate 25 kHz VHF steps and repeater offsets.</li>
+</ol>
+</body>
+</html>
